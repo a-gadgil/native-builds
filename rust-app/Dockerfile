@@ -1,33 +1,27 @@
-# --- Stage 1: Build the Rust Binary ---
-FROM rust:1.77-alpine AS builder
-
+# --- Stage 1: Builder ---
+FROM rust:1-slim-bookworm AS builder
 WORKDIR /app
 
-# Copy dependency manifest and source code together
-COPY Cargo.toml ./
+# 1. Cache dependencies first
+COPY Cargo.toml Cargo.lock* ./
+RUN mkdir src && echo "fn main() {}" > src/main.rs
+RUN cargo build --release && rm -rf src
+
+# 2. Build actual application source
 COPY src ./src
+# Touch main.rs so Cargo recognizes it is newer than the dummy binary
+RUN touch src/main.rs && cargo build --release
 
-# Generate lockfile and build release binary
-RUN cargo build --release
+# --- Stage 2: Runtime ---
+FROM debian:bookworm-slim AS runtime
 
-# --- Stage 2: Secure Runtime Image ---
-FROM alpine:3.20
-
+RUN useradd --create-home --shell /bin/bash appuser
 WORKDIR /app
 
-# Create a non-root system user and group (UID/GID 1000)
-RUN addgroup -g 1000 appgroup && \
-    adduser -u 1000 -G appgroup -s /bin/sh -D appuser
+COPY --from=builder /app/target/release/rust-api-lab /usr/local/bin/rust-api-lab
 
-# Copy the compiled binary from the builder stage
-COPY --from=builder /app/target/release/rust-app /app/rust-app
-
-# Change ownership to non-root user
-RUN chown -R appuser:appgroup /app
-
-# Switch to non-root user
 USER appuser
-
+ENV PORT=8080
 EXPOSE 8080
 
-CMD ["/app/rust-app"]
+CMD ["rust-api-lab"]

@@ -1,56 +1,92 @@
-use std::env;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use axum::{
+    extract::Json,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+    Router,
+};
+use serde::{Deserialize, Serialize};
+use std::{env, net::SocketAddr};
+use tokio::{net::TcpListener, signal};
 
-fn handle_client(mut stream: TcpStream) {
-    let mut buffer = [0; 1024];
-    if stream.read(&mut buffer).is_err() {
-        return;
-    }
-
-    let request = String::from_utf8_lossy(&buffer[..]);
-
-    // Check for health endpoint
-    if request.starts_with("GET /health") {
-        let env = env::var("ENVIRONMENT").unwrap_or_else(|_| "development".to_string());
-        let json_response = format!(
-            "{{\"status\":\"healthy\",\"environment\":\"{}\",\"service\":\"rust-secure-app\"}}",
-            env
-        );
-
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-            json_response.len(),
-            json_response
-        );
-        let _ = stream.write_all(response.as_bytes());
-    } else {
-        let body = "Hello from Secure Rust Microservice!\n";
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(response.as_bytes());
-    }
-    let _ = stream.flush();
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+    service: &'static str,
+    version: &'static str,
 }
 
-fn main() {
-    let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
-    let addr = format!("0.0.0.0:{}", port);
+#[derive(Deserialize, Serialize)]
+struct EchoPayload {
+    message: String,
+}
 
-    let listener = TcpListener::bind(&addr).expect("Failed to bind port");
-    println!("Rust secure microservice listening on {}", addr);
+#[tokio::main]
+async fn main() {
+    let port: u16 = env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                std::thread::spawn(|| handle_client(stream));
-            }
-            Err(e) => {
-                eprintln!("Connection failed: {}", e);
-            }
-        }
+    let app = Router::new()
+        .route("/", get(root))
+        .route("/health", get(health))
+        .route("/echo", post(echo));
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let listener = TcpListener::bind(addr)
+        .await
+        .expect("Failed to bind TCP listener");
+
+    println!("Listening on http://{addr}");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("Server error");
+}
+
+async fn root() -> &'static str {
+    "rust-api-lab is running"
+}
+
+async fn health() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        Json(HealthResponse {
+            status: "ok",
+            service: env!("CARGO_PKG_NAME"),
+            version: env!("CARGO_PKG_VERSION"),
+        }),
+    )
+}
+
+async fn echo(Json(payload): Json<EchoPayload>) -> impl IntoResponse {
+    (StatusCode::CREATED, Json(payload))
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        signal::ctrl_c()
+            .await
+            .expect("Failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        signal::unix::signal(signal::unix::SignalKind::terminate())
+            .expect("Failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
     }
+
+    println!("Shutdown signal received, draining connections...");
 }
