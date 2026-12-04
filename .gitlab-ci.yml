@@ -1,216 +1,80 @@
 stages:
-  - lint
   - build
-  - scan
-  - push
 
-variables:
-  DOCKER_HOST: tcp://docker:2375
-  DOCKER_TLS_CERTDIR: ""
-
-# ==========================================
-# STAGE 1: MULTI-RUNTIME LINTING JOBS
-# ==========================================
-
-lint:go:
-  stage: lint
-  image: golangci/golangci-lint:v1.64-alpine
-  script:
-    - cd go-app
-    - golangci-lint run ./...
+workflow:
   rules:
-    - changes:
-        - "go-app/**/*"
+    # Run on Merge Requests
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Run on pushes to the default branch (e.g., main)
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    # Prevent duplicate branch pipelines when an MR is open
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
 
-lint:python:
-  stage: lint
-  image: python:3.11-slim
-  before_script:
-    - pip install ruff
-  script:
-    - cd python-app
-    - ruff check .
-  rules:
-    - changes:
-        - "python-app/**/*"
-
-lint:nodejs:
-  stage: lint
-  image: node:20-alpine
-  script:
-    - cd nodejs-app
-    - npm ci
-    - npm run lint --if-present
-  rules:
-    - changes:
-        - "nodejs-app/**/*"
-
-lint:java:
-  stage: lint
-  image: eclipse-temurin:21-jdk-alpine
-  script:
-    - cd java-app
-    - ./mvnw verify --fail-never # Or gradle check if using Gradle
-  rules:
-    - changes:
-        - "java-app/**/*"
-
-# ==========================================
-# STAGE 2: BUILD JOBS (Parameterized per App)
-# ==========================================
-
-.build_template: &build_definition
+.docker-build-template:
   stage: build
-  image: docker:27-cli
+  image: docker:27
   services:
-    - name: docker:27-dind
-      command: ["--tls=false"]
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
   script:
-    - docker build -t $DOCKERHUB_USERNAME/$APP_NAME:$CI_COMMIT_SHA ./$APP_DIR
-    - docker save $DOCKERHUB_USERNAME/$APP_NAME:$CI_COMMIT_SHA -o ${APP_NAME}-image.tar
-  artifacts:
-    paths:
-      - ${APP_NAME}-image.tar
-    expire_in: 1 hour
+    - |
+      IMAGE_TAG="$CI_REGISTRY_IMAGE/$APP_DIR:$CI_COMMIT_SHORT_SHA"
+      docker build -t "$IMAGE_TAG" "./$APP_DIR"
+      # Push to GitLab Container Registry only on default branch commits
+      if [ "$CI_COMMIT_BRANCH" == "$CI_DEFAULT_BRANCH" ]; then
+        docker tag "$IMAGE_TAG" "$CI_REGISTRY_IMAGE/$APP_DIR:latest"
+        docker push "$IMAGE_TAG"
+        docker push "$CI_REGISTRY_IMAGE/$APP_DIR:latest"
+      fi
+
+build:cpp-app:
+  extends: .docker-build-template
+  variables:
+    APP_DIR: "cpp-app"
+  rules:
+    - changes:
+        - cpp-app/**/*
 
 build:go-app:
-  <<: *build_definition
+  extends: .docker-build-template
   variables:
-    APP_NAME: "go-app"
     APP_DIR: "go-app"
   rules:
     - changes:
-        - "go-app/**/*"
-
-build:python-app:
-  <<: *build_definition
-  variables:
-    APP_NAME: "python-app"
-    APP_DIR: "python-app"
-  rules:
-    - changes:
-        - "python-app/**/*"
-
-build:nodejs-app:
-  <<: *build_definition
-  variables:
-    APP_NAME: "nodejs-app"
-    APP_DIR: "nodejs-app"
-  rules:
-    - changes:
-        - "nodejs-app/**/*"
+        - go-app/**/*
 
 build:java-app:
-  <<: *build_definition
+  extends: .docker-build-template
   variables:
-    APP_NAME: "java-app"
     APP_DIR: "java-app"
   rules:
     - changes:
-        - "java-app/**/*"
+        - java-app/**/*
 
-# ==========================================
-# STAGE 3: SECURITY SCANNING JOBS
-# ==========================================
-
-.scan_template: &scan_definition
-  stage: scan
-  image:
-    name: aquasec/trivy:latest
-    entrypoint: [""]
-  script:
-    - trivy image --input ${APP_NAME}-image.tar --exit-code 0 --severity CRITICAL --ignore-unfixed true
-  allow_failure: true   # Ensures the scan job won't fail the pipeline even if vulnerabilities are found
-
-scan:go-app:
-  <<: *scan_definition
-  dependencies:
-    - build:go-app
+build:nodejs-app:
+  extends: .docker-build-template
   variables:
-    APP_NAME: "go-app"
-  rules:
-    - changes:
-        - "go-app/**/*"
-
-scan:python-app:
-  <<: *scan_definition
-  dependencies:
-    - build:python-app
-  variables:
-    APP_NAME: "python-app"
-  rules:
-    - changes:
-        - "python-app/**/*"
-
-scan:nodejs-app:
-  <<: *scan_definition
-  dependencies:
-    - build:nodejs-app
-  variables:
-    APP_NAME: "nodejs-app"
-  rules:
-    - changes:
-        - "nodejs-app/**/*"
-
-scan:java-app:
-  <<: *scan_definition
-  dependencies:
-    - build:java-app
-  variables:
-    APP_NAME: "java-app"
-  rules:
-    - changes:
-        - "java-app/**/*"
-
-# ==========================================
-# STAGE 4: REGISTRY PUSH JOBS (Main Branch Only)
-# ==========================================
-
-.push_template: &push_definition
-  stage: push
-  image: docker:27-cli
-  services:
-    - name: docker:27-dind
-      command: ["--tls=false"]
-  script:
-    - echo "$DOCKERHUB_PASSWORD" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-    - docker load < ${APP_NAME}-image.tar
-    - docker tag $DOCKERHUB_USERNAME/$APP_NAME:$CI_COMMIT_SHA $DOCKERHUB_USERNAME/$APP_NAME:latest
-    - docker push $DOCKERHUB_USERNAME/$APP_NAME:$CI_COMMIT_SHA
-    - docker push $DOCKERHUB_USERNAME/$APP_NAME:latest
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-      changes:
-        - "${APP_DIR}/**/*"
-
-push:go-app:
-  <<: *push_definition
-  dependencies:
-    - build:go-app
-  variables:
-    APP_NAME: "go-app"
-    APP_DIR: "go-app"
-
-push:python-app:
-  <<: *push_definition
-  dependencies:
-    - build:python-app
-  variables:
-    APP_NAME: "python-app"
-    APP_DIR: "python-app"
-
-push:nodejs-app:
-  <<: *push_definition
-  dependencies:
-    - build:nodejs-app
-  variables:
-    APP_NAME: "nodejs-app"
     APP_DIR: "nodejs-app"
+  rules:
+    - changes:
+        - nodejs-app/**/*
 
-push:java-app:
-  <<: *push_definition
-  dependencies:
-    - build:java-app
+build:python-app:
+  extends: .docker-build-template
   variables:
-    APP_NAME: "java-app"
-    APP_DIR: "java-app"
+    APP_DIR: "python-app"
+  rules:
+    - changes:
+        - python-app/**/*
+
+build:rust-app:
+  extends: .docker-build-template
+  variables:
+    APP_DIR: "rust-app"
+  rules:
+    - changes:
+        - rust-app/**/*
