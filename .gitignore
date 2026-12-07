@@ -1,0 +1,7 @@
+dist/
+*.tar.gz
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+.env
