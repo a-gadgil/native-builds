@@ -108,6 +108,7 @@ func main() {
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"status":    "accepted",
+		"version":   "v2",
 			"event_id":  req.EventID,
 			"stream_id": streamID,
 		})
