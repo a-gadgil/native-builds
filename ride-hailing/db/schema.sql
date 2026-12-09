@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS trips (
+    trip_id SERIAL PRIMARY KEY,
+    rider_id VARCHAR(64) NOT NULL,
+    zone_id VARCHAR(32) NOT NULL,
+    distance_km NUMERIC(6,2) NOT NULL,
+    fare_amount NUMERIC(10,2) NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'REQUESTED',
+    driver_id VARCHAR(64),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
