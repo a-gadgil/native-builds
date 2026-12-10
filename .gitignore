@@ -5,3 +5,12 @@ __pycache__/
 *.py[cod]
 .idea/
 .env
+
+# Compiled binaries and build artifacts
+dist/
+rust-worker/target/
+go-api/api-server
+
+# Real environment files (keep cloud.env.example tracked)
+*.env
+!cloud.env.example
