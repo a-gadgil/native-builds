@@ -8,6 +8,7 @@ Type=simple
 User=tier-worker
 Group=3tier-grp
 EnvironmentFile=/etc/3tier/worker.env
+ExecStart=/opt/3tier/current/bin/async-worker
 ExecStart=/opt/3tier/bin/async-worker
 
 # Lifecycle & Spot Preemption Tuning
