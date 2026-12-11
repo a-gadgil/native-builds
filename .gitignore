@@ -1,7 +1,11 @@
+# Compiled release artifacts & checksums
 dist/
 *.tar.gz
-.venv/
+*.sha256
+
+# Local Python/Node caches & environments
 __pycache__/
 *.py[cod]
-.idea/
-.env
+.venv/
+venv/
+node_modules/
