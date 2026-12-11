@@ -1,0 +1,10 @@
+{
+  "name": "dispatch-worker",
+  "version": "1.0.0",
+  "description": "Asynchronous food delivery rider dispatch worker",
+  "main": "worker.js",
+  "dependencies": {
+    "pg": "^8.13.1",
+    "redis": "^4.7.0"
+  }
+}
