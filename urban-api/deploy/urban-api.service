@@ -1,0 +1,36 @@
+[Unit]
+Description=UrbanCompany Clone API Service
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=urban
+Group=urban
+WorkingDirectory=/opt/urban-api/current
+EnvironmentFile=-/etc/urban-api/urban-api.env
+ExecStart=/opt/urban-api/current/urban-api
+Restart=on-failure
+RestartSec=3s
+
+# cgroups v2 Resource Controls
+MemoryHigh=128M
+MemoryMax=256M
+CPUQuota=50%
+
+# Kernel & Filesystem Sandboxing
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
