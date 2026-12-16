@@ -1,0 +1,15 @@
+:80 {
+	encode gzip
+
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle /services* {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	log {
+		output file /var/log/caddy/urban-access.log
+	}
+}
